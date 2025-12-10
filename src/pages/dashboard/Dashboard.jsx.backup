@@ -1,0 +1,274 @@
+import { Card, Row, Col, DatePicker, Button, Space, Spin } from 'antd';
+import { SyncOutlined } from '@ant-design/icons';
+import { useState, useEffect } from 'react';
+import dayjs from 'dayjs';
+import {
+  ComposedChart,
+  LineChart,
+  Line,
+  Bar,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
+  Legend,
+  ResponsiveContainer
+} from 'recharts';
+import productivityApi from '../../services/productivityApi';
+import './Dashboard.css';
+
+const { RangePicker } = DatePicker;
+
+// Custom tooltip component
+const CustomTooltip = ({ active, payload, label }) => {
+  if (active && payload && payload.length) {
+    return (
+      <div style={{
+        backgroundColor: 'white',
+        padding: '12px',
+        border: '1px solid #e8e8e8',
+        borderRadius: '4px',
+        boxShadow: '0 2px 8px rgba(0,0,0,0.15)'
+      }}>
+        <p style={{ margin: '0 0 8px 0', fontWeight: 'bold' }}>{label}</p>
+        {payload.map((entry, index) => (
+          <p key={index} style={{ margin: '4px 0', color: entry.color }}>
+            {entry.name}: {entry.value !== null ? `${entry.value.toFixed(2)}%` : 'N/A'}
+          </p>
+        ))}
+      </div>
+    );
+  }
+  return null;
+};
+
+const Dashboard = () => {
+  // 이번 주 월요일~금요일 계산
+  const getThisWeekRange = () => {
+    const today = dayjs();
+    const dayOfWeek = today.day(); // 0: 일요일, 1: 월요일, ..., 6: 토요일
+
+    // 월요일 계산 (일요일이면 지난주 월요일, 아니면 이번주 월요일)
+    const monday = dayOfWeek === 0
+      ? today.subtract(6, 'day')
+      : today.subtract(dayOfWeek - 1, 'day');
+
+    const friday = monday.add(4, 'day');
+
+    return [monday, friday];
+  };
+
+  const [loading, setLoading] = useState(false);
+  const [dateRange, setDateRange] = useState(getThisWeekRange());
+  const [oeeData, setOeeData] = useState([]);
+
+  const loadData = async () => {
+    setLoading(true);
+    try {
+      const startDate = dateRange[0].format('YYYY-MM-DD');
+      const endDate = dateRange[1].format('YYYY-MM-DD');
+
+      const response = await productivityApi.getProductivityAnalysis({
+        startDate,
+        endDate
+      });
+
+      // Group sessions by date and calculate daily averages
+      const dailyData = {};
+
+      const sessions = response?.data?.sessions || response?.sessions || [];
+
+      if (!sessions || sessions.length === 0) {
+        console.log('세션 데이터 없음');
+        setOeeData([]);
+        setLoading(false);
+        return;
+      }
+
+      console.log('sessions 데이터:', sessions);
+
+      sessions.forEach(session => {
+        const date = dayjs(session.actual_start_time || session.production_date).format('MM/DD');
+
+        if (!dailyData[date]) {
+          dailyData[date] = {
+            date,
+            timeOperationRates: [],
+            performanceOperationRates: [],
+            qualityRates: [],
+            oeeValues: []
+          };
+        }
+
+        if (session.time_operation_rate !== null) {
+          dailyData[date].timeOperationRates.push(parseFloat(session.time_operation_rate));
+        }
+        if (session.performance_operation_rate !== null) {
+          dailyData[date].performanceOperationRates.push(parseFloat(session.performance_operation_rate));
+        }
+        if (session.quality_rate !== null) {
+          dailyData[date].qualityRates.push(parseFloat(session.quality_rate));
+        }
+        if (session.oee_rate !== null || session.oee !== null) {
+          dailyData[date].oeeValues.push(parseFloat(session.oee_rate || session.oee));
+        }
+      });
+
+      // Calculate averages for each day
+      const chartData = Object.values(dailyData).map(day => ({
+        date: day.date,
+        시간가동율: day.timeOperationRates.length > 0
+          ? parseFloat((day.timeOperationRates.reduce((a, b) => a + b, 0) / day.timeOperationRates.length).toFixed(2))
+          : null,
+        성능가동율: day.performanceOperationRates.length > 0
+          ? parseFloat((day.performanceOperationRates.reduce((a, b) => a + b, 0) / day.performanceOperationRates.length).toFixed(2))
+          : null,
+        양품율: day.qualityRates.length > 0
+          ? parseFloat((day.qualityRates.reduce((a, b) => a + b, 0) / day.qualityRates.length).toFixed(2))
+          : null,
+        OEE: day.oeeValues.length > 0
+          ? parseFloat((day.oeeValues.reduce((a, b) => a + b, 0) / day.oeeValues.length).toFixed(2))
+          : null
+      }));
+
+      // Sort by date
+      chartData.sort((a, b) => {
+        const [monthA, dayA] = a.date.split('/').map(Number);
+        const [monthB, dayB] = b.date.split('/').map(Number);
+        if (monthA !== monthB) return monthA - monthB;
+        return dayA - dayB;
+      });
+
+      console.log('차트 데이터:', chartData);
+      setOeeData(chartData);
+    } catch (error) {
+      console.error('데이터 로드 실패:', error);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadData();
+  }, []);
+
+  return (
+    <div className="dashboard-page">
+      <div className="page-header">
+        <h1>생산 현황 대시보드</h1>
+        <Space>
+          <RangePicker
+            value={dateRange}
+            onChange={(dates) => setDateRange(dates)}
+            format="YYYY-MM-DD"
+          />
+          <Button type="primary" icon={<SyncOutlined />} onClick={loadData} loading={loading}>
+            조회
+          </Button>
+        </Space>
+      </div>
+
+      {/* 2x2 그리드 레이아웃 */}
+      <Row gutter={[16, 16]} style={{ height: 'calc(100% - 60px)' }}>
+        {/* 왼쪽 위: 설비종합효율 분석 */}
+        <Col xs={24} lg={12} style={{ height: '50%' }}>
+          <Card
+            title="설비종합효율 분석 (OEE)"
+            className="dashboard-section-card"
+            styles={{ body: { height: 'calc(100% - 57px)', overflow: 'auto', padding: '16px' } }}
+          >
+            {loading ? (
+              <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100%' }}>
+                <Spin size="large" />
+              </div>
+            ) : oeeData.length > 0 ? (
+              <div style={{ height: '100%' }}>
+                {/* OEE Bar + Line Chart */}
+                <div style={{ height: '48%', marginBottom: '16px' }}>
+                  <h4 style={{ margin: '0 0 12px 0', fontSize: '14px', fontWeight: '500' }}>
+                    OEE 추이
+                  </h4>
+                  <ResponsiveContainer width="100%" height="90%">
+                    <ComposedChart data={oeeData} margin={{ top: 5, right: 20, left: 0, bottom: 5 }}>
+                      <CartesianGrid strokeDasharray="3 3" />
+                      <XAxis dataKey="date" />
+                      <YAxis domain={[0, 100]} />
+                      <Tooltip content={<CustomTooltip />} />
+                      <Legend />
+                      <Bar dataKey="OEE" fill="#8884d8" name="OEE" />
+                      <Line type="monotone" dataKey="OEE" stroke="#8884d8" strokeWidth={2} dot={{ r: 4 }} name="OEE 추세" />
+                    </ComposedChart>
+                  </ResponsiveContainer>
+                </div>
+
+                {/* 3 KPI Lines Chart */}
+                <div style={{ height: '48%' }}>
+                  <h4 style={{ margin: '0 0 12px 0', fontSize: '14px', fontWeight: '500' }}>
+                    KPI 구성요소 추이
+                  </h4>
+                  <ResponsiveContainer width="100%" height="90%">
+                    <LineChart data={oeeData} margin={{ top: 5, right: 20, left: 0, bottom: 5 }}>
+                      <CartesianGrid strokeDasharray="3 3" />
+                      <XAxis dataKey="date" />
+                      <YAxis domain={[0, 100]} />
+                      <Tooltip content={<CustomTooltip />} />
+                      <Legend />
+                      <Line type="monotone" dataKey="시간가동율" stroke="#82ca9d" strokeWidth={2} dot={{ r: 4 }} name="시간가동율" />
+                      <Line type="monotone" dataKey="성능가동율" stroke="#ffc658" strokeWidth={2} dot={{ r: 4 }} name="성능가동율" />
+                      <Line type="monotone" dataKey="양품율" stroke="#ff7c7c" strokeWidth={2} dot={{ r: 4 }} name="양품율" />
+                    </LineChart>
+                  </ResponsiveContainer>
+                </div>
+              </div>
+            ) : (
+              <div style={{ textAlign: 'center', padding: '20px' }}>
+                <p>데이터가 없습니다. 날짜 범위를 선택하고 조회 버튼을 클릭하세요.</p>
+              </div>
+            )}
+          </Card>
+        </Col>
+
+        {/* 오른쪽 위: 불량분석 */}
+        <Col xs={24} lg={12} style={{ height: '50%' }}>
+          <Card
+            title="불량분석"
+            className="dashboard-section-card"
+            styles={{ body: { height: 'calc(100% - 57px)', overflow: 'auto' } }}
+          >
+            <div style={{ textAlign: 'center', padding: '20px' }}>
+              <p>불량분석 내용이 표시됩니다</p>
+            </div>
+          </Card>
+        </Col>
+
+        {/* 왼쪽 아래: 정지시간 로스분석 */}
+        <Col xs={24} lg={12} style={{ height: '50%' }}>
+          <Card
+            title="정지시간 로스분석"
+            className="dashboard-section-card"
+            styles={{ body: { height: 'calc(100% - 57px)', overflow: 'auto' } }}
+          >
+            <div style={{ textAlign: 'center', padding: '20px' }}>
+              <p>정지시간 로스분석 내용이 표시됩니다</p>
+            </div>
+          </Card>
+        </Col>
+
+        {/* 오른쪽 아래: 정지시간/불량 원인파악 */}
+        <Col xs={24} lg={12} style={{ height: '50%' }}>
+          <Card
+            title="정지시간/불량 원인파악"
+            className="dashboard-section-card"
+            styles={{ body: { height: 'calc(100% - 57px)', overflow: 'auto' } }}
+          >
+            <div style={{ textAlign: 'center', padding: '20px' }}>
+              <p>정지시간/불량 원인파악 내용이 표시됩니다</p>
+            </div>
+          </Card>
+        </Col>
+      </Row>
+    </div>
+  );
+};
+
+export default Dashboard;

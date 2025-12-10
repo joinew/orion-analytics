@@ -1,0 +1,32 @@
+import { Card, Spin } from 'antd';
+import { useState, useEffect } from 'react';
+
+const KPIAnalysis = () => {
+  const [loading, setLoading] = useState(false);
+
+  return (
+    <div>
+      <h1>KPI 분석</h1>
+      <p>생산 효율성 주요 지표 (시간가동율, 성능가동율, 품질율, OEE) 분석 페이지입니다.</p>
+      
+      {loading ? (
+        <div style={{ textAlign: 'center', padding: '50px' }}>
+          <Spin size="large" />
+        </div>
+      ) : (
+        <Card style={{ marginTop: '24px' }}>
+          <p>KPI 분석 페이지가 개발 중입니다.</p>
+          <p>이 페이지에서는 다음과 같은 기능을 제공할 예정입니다:</p>
+          <ul>
+            <li>시간가동율: 실가동시간 ÷ (생산시간 - 계획정지시간) × 100</li>
+            <li>성능가동율: 실제생산량 ÷ (가동시간 × BPM) × 100</li>
+            <li>품질율: 실제생산량 ÷ 프리폼투입량 × 100</li>
+            <li>OEE: 시간가동율 × 성능가동율 × 품질율</li>
+          </ul>
+        </Card>
+      )}
+    </div>
+  );
+};
+
+export default KPIAnalysis;
